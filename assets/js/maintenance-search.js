@@ -22,7 +22,7 @@
       item.code, item.title, item.category, item.role, item.stage,
       ...marketing.flatMap(piece => [productionCode(piece), piece.title, piece.category_code]),
       ...editorial.flatMap(piece => [productionCode(piece), piece.title, piece.relation]),
-      ...pieces.flatMap(piece => [piece.title, piece.id, piece.provider, piece.type])
+      ...pieces.flatMap(piece => [piece.title, piece.id, piece.video_id, piece.provider, piece.type])
     ].filter(Boolean).join(" "));
     return normalize(query).split(/\s+/).every(token => haystack.includes(token));
   }
@@ -37,7 +37,7 @@
   const results=root.querySelector('#maint-search-results'), count=root.querySelector('#maint-search-count'), feedback=root.querySelector('#maint-search-feedback');
   const safeUrl=value=>C.safeURL(value,location.href);
   const node=(tag,className,text)=>el(tag,className?{class:className}:{},text);
-  let items=[], scope=null, mode='resources', limit=12, exportRows=[];
+  let items=[], scope=null, lastScope=null, fichaTerms=new Map(), visibleResources=new Map(), mode='resources', limit=12, exportRows=[];
   const selectedItems=()=>items.filter(i=>(!scope||scope.has(i.code))&&matches(i,search.value,'',''));
   const textMatches=values=>normalize(search.value).split(/\s+/).filter(Boolean).every(word=>normalize(values.flat(Infinity).join(' ')).includes(word));
   const providerMatches=asset=>!provider.value || (asset.provider || 'local')===provider.value;
@@ -137,10 +137,12 @@
 
   function isUnknown(resource) {return resource.placements.some(p=>p.content_version==null||p.derived_from_version==null);}
   function resourceMatches(resource) {
-    if(!providerMatches(resource) || !textMatches([resource.title,resource.type,resource.provider,resource.id,resource.search_terms]))return false;
+    if(!providerMatches(resource) || !textMatches([resource.title,resource.type,resource.provider,resource.id,resource.video_id,resource.search_terms]))return false;
     if(!kind.value)return true;
     if(kind.value==='unverified')return isUnknown(resource);
-    if(kind.value==='missing-origin')return !resource.original_url;
+    if(kind.value==='missing-origin')return !safeUrl(resource.original_url);
+    if(kind.value==='unassigned')return resource.unassigned;
+    if(kind.value==='association-review')return resource.pendingReview;
     return resource.type===kind.value;
   }
   function action(label,url) {const target=safeUrl(url);return target?el('a',{href:target,target:'_blank',rel:'noopener noreferrer'},label):null;}
@@ -152,7 +154,7 @@
     const first=resource.placements[0];
     const title=resource.title===resource.id?first.title:resource.title || first.title;
     const places=el('details',{class:'media-placements'},el('summary',{},resource.placements.length+' fichas vinculadas'),resource.placements.map(p=>el('a',{href:safeUrl(p.media_url || p.canonical_url)},p.code+' · '+p.title)));
-    const controls=el('div',{class:'media-resource-actions'},action('Ver en la ficha →',first.media_url || first.canonical_url),action('Origen →',resource.original_url),copyButton('Copiar recurso',first.media_url,'No hay ancla registrada'));
+    const controls=el('div',{class:'media-resource-actions'},el('button',{type:'button',class:'workspace-button','data-resource-detail':resource.key},'Ver detalle'),action('Ver en la ficha →',first.media_url || first.canonical_url),action('Origen →',resource.original_url),copyButton('Copiar recurso',first.media_url,'No hay ancla registrada'));
     return el('article',{class:'media-resource-card','data-resource-key':resource.key},visual,el('div',{class:'media-resource-body'},el('span',{class:'workspace-tag'},({video:'Vídeo',diagram:'Diagrama',animation:'Animación',image:'Imagen'})[resource.type] || 'Recurso'),el('h4',{},title),el('p',{class:'maint-meta'},resource.placements.length+' ubicaciones en fichas · '+(isUnknown(resource)?'Versión de origen por contrastar':'Versión de origen registrada')),controls,places));
   }
   function compactFicha(item) {
@@ -191,17 +193,29 @@
     const url=new URL(location.href);
     [['media',mode==='resources'?'':mode],['refine',search.value],['kind',kind.value],['provider',provider.value]].forEach(([key,value])=>value?url.searchParams.set(key,value):url.searchParams.delete(key));
     history.replaceState(null,'',url);
+    window.dispatchEvent(new Event('maintenance:media-filters'));
   }
   function render() {
+    document.getElementById('unlinked-inventory-link').hidden=kind.value!=='unassigned';
     if(!items.length){exportRows=[];count.textContent='Catálogo sin fichas publicables';document.getElementById('media-coverage').replaceChildren();results.replaceChildren(node('p','maint-search-empty','No hay fichas publicables disponibles en el catálogo.'));document.getElementById('maint-search-more').hidden=true;return;}
     if(kind.value==='no-video')mode='fichas';
+    if(['unassigned','association-review','missing-origin'].includes(kind.value))mode='resources';
+    visibleResources.clear();
     let rows=selectedItems();
     const scoped=items.filter(i=>!scope||scope.has(i.code)), resources=C.uniqueResources(scoped), videoResources=resources.filter(r=>r.type==='video');
     const withVideo=scoped.filter(i=>(i.media||[]).some(a=>a.type==='video')).length;
     document.getElementById('media-coverage').replaceChildren(...[[resources.length,'recursos únicos'],[videoResources.length,'vídeos únicos'],[resources.reduce((n,r)=>n+r.placements.length,0),'ubicaciones'],[withVideo,'fichas con vídeo'],[scoped.length-withVideo,'sin vídeo publicado']].map(([value,label])=>el('div',{},el('strong',{},value),label)));
     let renderRow, unit;
     if(mode==='resources'){
-      rows=resources.filter(resourceMatches);renderRow=resourceCard;unit='recursos únicos';
+      const words=normalize(document.getElementById('control-query').value).split(/\s+/).filter(Boolean);
+      rows=resources.filter(resource=>{
+        if(!resourceMatches(resource))return false;
+        const terms=normalize([resource.title,resource.provider,resource.video_id,resource.id,
+          ...resource.search_terms,...resource.placements.flatMap(p=>fichaTerms.get(p.code) || [])].join(' '));
+        return words.every(word=>terms.includes(word));
+      });
+      visibleResources=new Map(rows.slice(0,limit).map(r=>[r.key,r]));
+      renderRow=resourceCard;unit='recursos únicos';
       exportRows=[['Tipo','Título','Proveedor','Ubicaciones','Fichas','Publicación original'],...rows.map(r=>[r.type,r.title,r.provider,r.placements.length,r.placements.map(p=>p.code).join(' | '),r.original_url])];
     } else if(mode==='pieces') {
       rows=piecesFor(scoped).filter(pieceMatches);renderRow=pieceCard;unit='piezas editoriales';
@@ -235,6 +249,7 @@
     }catch(error){exportRows=[];count.textContent='Catálogo no disponible';document.getElementById('media-coverage').replaceChildren();results.replaceChildren(node('p','maint-search-empty','No se pudo cargar el catálogo de enlaces: '+error.message+'. Puedes recargar los datos sin perder los filtros.'));document.getElementById('maint-search-more').hidden=true;}
   }
   function restore(){
+    lastScope=null;
     const saved=new URL(location.href).searchParams;
     mode=['resources','fichas','pieces'].includes(saved.get('media'))?saved.get('media'):'resources';
     search.value=(saved.get('refine')||'').slice(0,160);
@@ -246,11 +261,32 @@
   search.addEventListener('input',()=>{limit=12;render();});
   kind.addEventListener('change',()=>{limit=12;render();});
   provider.addEventListener('change',()=>{limit=12;render();});
-  root.querySelectorAll('[data-media-mode]').forEach(b=>b.addEventListener('click',()=>{mode=b.dataset.mediaMode;if(kind.value==='no-video')kind.value='';limit=12;render();}));
+  root.querySelectorAll('[data-media-mode]').forEach(b=>b.addEventListener('click',()=>{mode=b.dataset.mediaMode;if(kind.value==='no-video' || ['unassigned','association-review','missing-origin'].includes(kind.value))kind.value='';limit=12;render();}));
   root.querySelector('#maint-search-clear').addEventListener('click',()=>{search.value='';kind.value='';provider.value='';limit=12;feedback.textContent='';render();search.focus();});
   root.querySelector('#maint-search-more').addEventListener('click',()=>{limit+=12;render();});
   results.addEventListener('click',async event=>{const b=event.target.closest('button[data-copy-url]');if(b)feedback.textContent=await C.copy(b.dataset.copyUrl)?'Enlace copiado: '+b.dataset.copyUrl:'No se pudo copiar. Puedes abrir el destino para copiar su dirección.';});
-  window.addEventListener('maintenance:scope',event=>{scope=new Set(event.detail.codes);limit=12;render();});
+  results.addEventListener('click',event=>{
+    const trigger=event.target.closest('[data-resource-detail]');
+    const resource=trigger && visibleResources.get(trigger.dataset.resourceDetail);
+    if(resource)window.dispatchEvent(new CustomEvent('maintenance:resource',{detail:{resource,trigger}}));
+  });
+  window.addEventListener('maintenance:resource-queue',event=>{
+    mode='resources';
+    kind.value=event.detail;
+    limit=12;
+    render();
+    document.getElementById('media-kind').focus();
+  });
+  window.addEventListener('maintenance:scope',event=>{
+    const {codes,filters,items: fichas}=event.detail;
+    const key=JSON.stringify([codes,filters]);
+    if(key===lastScope)return;
+    lastScope=key;
+    scope=new Set(codes);
+    fichaTerms=new Map(fichas.map(i=>[i.code,[i.stage,i.source?.reference,...(i.marketing_codes || [])]]));
+    limit=12;
+    render();
+  });
   window.addEventListener('maintenance:topic',event=>{mode='fichas';kind.value='';search.value=event.detail.code;limit=12;render();search.focus();});
   window.addEventListener('maintenance:restore',restore);
   window.addEventListener('maintenance:reload',()=>load(true));

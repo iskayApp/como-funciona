@@ -113,7 +113,7 @@ class CategoryBaseTests(unittest.TestCase):
         protected = {
             'assets/js/public-search.js': '2184f044adf2daaee453a2a055acf0fcfcb79101',
             'assets/js/guidance.js': '053ea612c0a3b857f68607c00447d7849fa55819',
-            'assets/js/maintenance-search.js': '38ee80acf1a103cea316a24b08145fe206b4f71a',
+            'assets/js/maintenance-search.js': 'a2d56405fdfdd49bf27afbe8fc01f0dfe1a55b68',
         }
         for path, expected in protected.items():
             actual = subprocess.check_output(['git', 'hash-object', path], cwd=ROOT, text=True).strip()

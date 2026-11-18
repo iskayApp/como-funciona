@@ -2,12 +2,12 @@
 ((global) => {
   'use strict';
   const norm = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  function filterItems(items, f = {}) {
+  function filterItems(items, f = {}, resourceTerms = new Map()) {
     const words = norm(f.query).split(/\s+/).filter(Boolean);
     return items.filter(i => (!f.category || i.category_id === f.category) &&
       (!f.role || i.role_id === f.role) && (!f.section || i.stage_url === f.section) &&
       words.every(w => norm([i.code, i.title, i.category, i.role, i.stage,
-        i.source?.reference, ...(i.marketing_codes || [])].join(' ')).includes(w)));
+        i.source?.reference, ...(i.marketing_codes || []), ...(resourceTerms.get(i.code) || [])].join(' ')).includes(w)));
   }
   function affectedBy(items, source, section = '') {
     return source ? items.filter(i => i.source?.label === source && (!section || (i.source.sections || []).includes(section))) : [];
@@ -61,10 +61,13 @@
       assets.forEach(asset => {
         const key = asset.video_id ? (asset.provider || '') + ':' + asset.video_id : asset.id;
         if (!key) return;
-        if (!map.has(key)) map.set(key, {...asset, title:(!asset.title || asset.title === asset.id) ? item.title : asset.title, key, placements:[], search_terms:[]});
+        if (!map.has(key)) map.set(key, {...asset, title:(!asset.title || asset.title === asset.id) ? item.title : asset.title, key, placements:[], search_terms:[], unassigned:false, pendingReview:false});
         const linkedCodes=(item.marketing_pieces || []).filter(p=>(p.assets || []).some(a=>a.id===asset.id)).map(p=>p.code+' ('+(p.category_code || '')+')');
         map.get(key).search_terms.push(item.code,item.title,item.category,item.role,asset.id,...linkedCodes);
         const resource = map.get(key);
+        resource.unassigned ||= (item.unassigned_assets || []).some(a => a.id === asset.id);
+        resource.pendingReview ||= asset.association_status === 'pending_review';
+        resource.original_url ||= asset.original_url;
         if (!resource.placements.some(p => p.code === item.code)) resource.placements.push({
           code:item.code, title:item.title, canonical_url:item.canonical_url,
           media_url:asset.media_url, relation:asset.editorial_relation,

@@ -319,3 +319,33 @@
 
 .priority-action:disabled { opacity:.55; cursor:default; }
 #impact-export { margin-top:16px; }
+
+.workspace-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workspace-filter-chips:empty { display: none; }
+.workspace-filter-chips button { min-inline-size: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 600px) {
+  .maintenance-view-nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    overflow: visible;
+    gap: 3px;
+  }
+
+  .maintenance-view-nav a {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 1px;
+    min-height: 48px;
+    font-size: .68rem;
+  }
+
+  .maintenance-view-nav .nav-dot,
+  .maintenance-view-nav .nav-count { display: none; }
+}
